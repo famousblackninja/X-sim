@@ -99,6 +99,16 @@
 </head>
 <body class="min-h-screen">
 
+  <!-- VISIBLE ERROR DEBUG BANNER (Prevents silent black screen) -->
+  <div id="debug-error-banner" class="hidden fixed top-2 left-2 right-2 z-[200] max-w-[600px] mx-auto bg-red-600 text-white rounded-xl p-3 shadow-2xl border border-red-400 text-[13px]">
+    <div class="font-bold mb-1">Terjadi Error di Aplikasi:</div>
+    <div id="debug-error-msg" class="font-mono text-[11px] break-words opacity-95 mb-2"></div>
+    <div class="flex gap-2">
+      <button onclick="hardResetSimulator()" class="bg-white text-red-700 font-bold px-3 py-1 rounded-full text-[12px]">Reset Data Simulator</button>
+      <button onclick="document.getElementById('debug-error-banner').classList.add('hidden')" class="border border-white/60 text-white font-bold px-3 py-1 rounded-full text-[12px]">Tutup</button>
+    </div>
+  </div>
+
   <div id="app" class="max-w-[1280px] mx-auto flex justify-center min-h-screen">
     <!-- LEFT SIDEBAR -->
     <header class="hidden sm:flex flex-col justify-between sticky top-0 h-screen w-[72px] xl:w-[275px] px-2 xl:px-3 pb-4 shrink-0 z-30">
@@ -197,24 +207,66 @@
 
   <script>
     /*****************************************************************
-     * KONSTANTA & KONFIGURASI RELASI
+     * GLOBAL ERROR HANDLER (Anti-Black-Screen Safety Net)
+     *****************************************************************/
+    function showFatalBanner(msg) {
+      const b = document.getElementById('debug-error-banner');
+      const m = document.getElementById('debug-error-msg');
+      if (b && m) {
+        m.textContent = String(msg || 'Unknown error');
+        b.classList.remove('hidden');
+      }
+    }
+
+    window.addEventListener('error', (e) => {
+      showFatalBanner((e && e.message) ? `${e.message} (line ${e.lineno || '?'})` : 'Script error');
+    });
+
+    window.addEventListener('unhandledrejection', (e) => {
+      showFatalBanner(e && e.reason ? (e.reason.message || String(e.reason)) : 'Unhandled promise rejection');
+    });
+
+    function hardResetSimulator() {
+      try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+      state = createSeedState();
+      saveState();
+      applyTheme();
+      document.getElementById('debug-error-banner')?.classList.add('hidden');
+      closeModal();
+      renderAll();
+      showToast('Data simulator berhasil direset!');
+    }
+
+    /*****************************************************************
+     * KONSTANTA, PRESET PFP AMAN (INLINE SVG DATA URI) & RELASI
      *****************************************************************/
     const STORAGE_KEY = 'x_sim_pro_vercel_v2';
 
-    const RELATIONSHIP_META = {
-      pacar:   { label: 'Pacar',         badge: '♥ Pacar',   bg: 'rgba(249,24,128,0.16)', text: '#f91880' },
-      sahabat: { label: 'Sahabat',       badge: '★ Sahabat', bg: 'rgba(226,183,25,0.18)', text: '#e2b719' },
-      teman:   { label: 'Teman',         badge: 'Teman',     bg: 'rgba(29,155,240,0.16)', text: '#1d9bf0' },
-      rival:   { label: 'Rival',         badge: '⚔ Rival',   bg: 'rgba(244,33,46,0.16)',  text: '#f4212e' },
-      berita:  { label: 'Berita / News', badge: 'NEWS',      bg: 'rgba(0,186,124,0.16)',  text: '#00ba7c' },
-      npc:     { label: 'NPC / Netizen', badge: 'Netizen',   bg: 'rgba(113,118,123,0.2)', text: '#a0a6ac' }
-    };
-
-    const PRESET_IMAGES = [
-      { label: 'Kopi Pagi', url: 'https://images.unsplash.com/photo-1509042239860-f550ce710b93?auto=format&fit=crop&w=900&q=80' },
-      { label: 'Coding', url: 'https://images.unsplash.com/photo-1555066931-4365d14bab8c?auto=format&fit=crop&w=900&q=80' },
-      { label: 'Pantai', url: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=900&q=80' },
-      { label: 'Malam Kota', url: 'https://images.unsplash.com/photo-1519501025264-65ba15a82390?auto=format&fit=crop&w=900&q=80' }
+    const PFP_PRESETS = [
+      {
+        label: 'Kucing Lucu',
+        url: 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#fce7f3"/><path d="M22 45 L18 18 L40 32 Z" fill="#fff" stroke="#f472b6" stroke-width="3"/><path d="M78 45 L82 18 L60 32 Z" fill="#fff" stroke="#f472b6" stroke-width="3"/><circle cx="50" cy="56" r="30" fill="#fff" stroke="#f472b6" stroke-width="3"/><circle cx="38" cy="52" r="4" fill="#1f2937"/><circle cx="62" cy="52" r="4" fill="#1f2937"/><path d="M46 60 Q50 65 54 60" fill="none" stroke="#f472b6" stroke-width="3" stroke-linecap="round"/><circle cx="30" cy="60" r="5" fill="#fbcfe8"/><circle cx="70" cy="60" r="5" fill="#fbcfe8"/></svg>')
+      },
+      {
+        label: 'Hoodie Boy',
+        url: 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#1e293b"/><path d="M18 100 C18 70 82 70 82 100 Z" fill="#38bdf8"/><circle cx="50" cy="46" r="24" fill="#fde68a"/><path d="M26 42 Q50 18 74 42 Q70 22 50 22 Q30 22 26 42 Z" fill="#0f172a"/><circle cx="42" cy="48" r="3.5" fill="#0f172a"/><circle cx="58" cy="48" r="3.5" fill="#0f172a"/><path d="M44 58 Q50 62 56 58" fill="none" stroke="#0f172a" stroke-width="3" stroke-linecap="round"/><path d="M24 46 A26 26 0 0 1 76 46" fill="none" stroke="#f43f5e" stroke-width="5"/><rect x="19" y="42" width="8" height="16" rx="4" fill="#f43f5e"/><rect x="73" y="42" width="8" height="16" rx="4" fill="#f43f5e"/></svg>')
+      },
+      {
+        label: 'Baret Aesthetic',
+        url: 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#0f766e"/><path d="M16 100 C20 72 80 72 84 100 Z" fill="#fef3c7"/><circle cx="50" cy="48" r="22" fill="#fed7aa"/><ellipse cx="52" cy="27" rx="28" ry="12" transform="rotate(-8 52 27)" fill="#f43f5e"/><circle cx="42" cy="48" r="3" fill="#1f2937"/><circle cx="58" cy="48" r="3" fill="#1f2937"/><path d="M45 57 Q50 61 55 57" fill="none" stroke="#be123c" stroke-width="2.5" stroke-linecap="round"/></svg>')
+      },
+      {
+        label: 'News / TV',
+        url: 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#064e3b"/><circle cx="50" cy="50" r="34" fill="#00ba7c"/><text x="50" y="57" font-family="Arial,sans-serif" font-size="22" font-weight="bold" fill="#fff" text-anchor="middle">NEWS</text></svg>')
+      },
+      {
+        label: 'Anime Glow',
+        url: 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#ec4899"/></linearGradient></defs><rect width="100" height="100" fill="url(#g)"/><circle cx="50" cy="46" r="22" fill="#fff5eb"/><path d="M26 42 Q50 14 74 42 L70 30 L50 24 L30 30 Z" fill="#1e1b4b"/><circle cx="42" cy="46" r="4" fill="#6366f1"/><circle cx="58" cy="46" r="4" fill="#6366f1"/><path d="M46 56 Q50 59 54 56" fill="none" stroke="#ec4899" stroke-width="2.5" stroke-linecap="round"/></svg>')
+      },
+      {
+        label: 'Minimal',
+        url: 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#1d9bf0"/><circle cx="50" cy="40" r="16" fill="#fff"/><path d="M22 88 C22 64 78 64 78 88 Z" fill="#fff"/></svg>')
+      }
     ];
 
     const QUICK_EMOJIS = ['🔥', '😂', '❤️', '🥰', '🚀', '✨', '🇮🇩', '👏', '🤔', '💯', '☕', '😭', '😤', '👀', '🎯'];
@@ -405,10 +457,102 @@
         const raw = localStorage.getItem(STORAGE_KEY);
         if (!raw) return createSeedState();
         const parsed = JSON.parse(raw);
-        if (!parsed || !parsed.currentUser || !parsed.users || !parsed.posts) return createSeedState();
-        return parsed;
+        const seed = createSeedState();
+        if (!parsed || typeof parsed !== 'object') return seed;
+        return {
+          ...seed,
+          ...parsed,
+          currentUser: { ...seed.currentUser, ...(parsed.currentUser || {}) },
+          users: (parsed.users && typeof parsed.users === 'object') ? parsed.users : seed.users,
+          posts: Array.isArray(parsed.posts) ? parsed.posts : seed.posts,
+          trends: Array.isArray(parsed.trends) ? parsed.trends : seed.trends,
+          notifications: Array.isArray(parsed.notifications) ? parsed.notifications : seed.notifications,
+          messages: Array.isArray(parsed.messages) ? parsed.messages : seed.messages
+        };
       } catch (e) {
+        console.warn('Gagal loadState, pakai seed default:', e);
         return createSeedState();
+      }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        console.warn('localStorage penuh atau tidak tersedia', e);
+      }
+    }
+
+    /*****************************************************************
+     * NAVIGATION, SEARCH & FOLLOW HELPERS (Previously missing!)
+     *****************************************************************/
+    function navigate(route, extra = null) {
+      state.activeRoute = route;
+      if (route === 'postDetail' && extra) state.selectedPostId = extra;
+      if (route === 'notifications') {
+        state.notifications.forEach(n => { n.read = true; });
+      }
+      if (route === 'messages' && extra) {
+        state.selectedThreadId = extra;
+        const th = state.messages.find(m => m.id === extra);
+        if (th) th.unread = 0;
+      }
+      saveState();
+      renderAll();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function handleSearch(val) {
+      state.searchQuery = val || '';
+      const clearBtn = document.getElementById('clear-search-btn');
+      if (clearBtn) clearBtn.classList.toggle('hidden', !state.searchQuery.trim());
+      if (state.searchQuery.trim() && state.activeRoute !== 'explore') {
+        state.activeRoute = 'explore';
+      }
+      renderMain();
+      renderNav();
+    }
+
+    function clearSearch() {
+      state.searchQuery = '';
+      const inp = document.getElementById('global-search-input');
+      if (inp) inp.value = '';
+      document.getElementById('clear-search-btn')?.classList.add('hidden');
+      renderMain();
+    }
+
+    function searchFromTag(tag) {
+      state.searchQuery = String(tag || '').replace(/^#/, '');
+      const inp = document.getElementById('global-search-input');
+      if (inp) inp.value = state.searchQuery;
+      document.getElementById('clear-search-btn')?.classList.remove('hidden');
+      state.activeRoute = 'explore';
+      renderAll();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function toggleFollow(userId) {
+      if (!Array.isArray(state.currentUser.followingIds)) state.currentUser.followingIds = [];
+      const idx = state.currentUser.followingIds.indexOf(userId);
+      const u = getUser(userId);
+      if (idx === -1) {
+        state.currentUser.followingIds.push(userId);
+        showToast(`Sekarang mengikuti @${u.handle}`);
+      } else {
+        state.currentUser.followingIds.splice(idx, 1);
+        showToast(`Berhenti mengikuti @${u.handle}`);
+      }
+      saveState();
+      renderAll();
+    }
+
+    function renderAll() {
+      try {
+        renderNav();
+        renderMain();
+        renderRightSidebar();
+      } catch (err) {
+        showFatalBanner('Render error: ' + (err && err.message ? err.message : String(err)));
       }
     }
 
@@ -1873,10 +2017,11 @@ Balas postingan berikut secara natural dalam Bahasa Indonesia (singkat, 1-2 kali
               <label class="block"><span class="text-[12px] x-text-secondary">Centang Verifikasi</span>
                 <select id="ep-ver" class="w-full mt-1 x-bg-secondary border x-border rounded-lg px-3 py-2 text-[14px]">
                   <option value="blue" ${u.verified === 'blue' ? 'selected' : ''}>Biru (Premium)</option>
-                  <option value="gold" ${u.verified === 'gold' ? 'selected' : ''}>Emas (Organisasi)</option>
-                  <option value="none" ${u.verified === 'none' ? 'selected' : ''}>Tidak ada</option>
-                </select>
-              </label>
+            <label class="block"><span class="text-[12px] x-text-secondary">URL Avatar (kosongkan untuk otomatis)</span><input id="npc-avatar" type="text" value="${escapeHTML(existing?.avatar || '')}" class="w-full mt-1 x-bg-secondary border x-border rounded-lg px-3 py-2 text-[14px]" />
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                ${PFP_PRESETS.map(p => `<button type="button" onclick="document.getElementById('npc-avatar').value='${p.url}'" title="${p.label}" class="w-9 h-9 rounded-full overflow-hidden border x-border hover:border-[#1d9bf0]"><img src="${p.url}" class="w-full h-full object-cover" /></button>`).join('')}
+              </div>
+            </label>
             </div>
             <label class="block"><span class="text-[12px] x-text-secondary">URL Website</span><input id="ep-web" type="text" value="${escapeHTML(u.website)}" class="w-full mt-1 x-bg-secondary border x-border rounded-lg px-3 py-2 text-[14px]" /></label>
             <label class="block"><span class="text-[12px] x-text-secondary">URL Avatar (atau upload di bawah)</span><input id="ep-avatar" type="text" value="${escapeHTML(u.avatar)}" class="w-full mt-1 x-bg-secondary border x-border rounded-lg px-3 py-2 text-[14px]" />
