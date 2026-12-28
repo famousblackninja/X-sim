@@ -233,6 +233,8 @@
         selectedThreadId: 'dm-u1',
         autoPostEnabled: false,
         geminiApiKey: '',
+        geminiModel: 'gemini-2.5-flash',
+        showAIDebug: true,
         currentUser: {
           id: 'me',
           name: 'Raka Pratama',
@@ -255,6 +257,7 @@
             handle: 'nadiaaulia',
             avatar: 'https://api.dicebear.com/9.x/avataaars/svg?seed=Nadia&backgroundColor=f91880',
             bio: 'Your favorite notification ❤️ | Suka es kopi susu & sunset.',
+            personaNote: 'Suka cemburu lucu kalau ada angka/harga aneh atau mention cewek lain, manja, perhatian.',
             verified: 'blue',
             relation: 'pacar'
           },
@@ -264,6 +267,7 @@
             handle: 'bimasap',
             avatar: 'https://api.dicebear.com/9.x/avataaars/svg?seed=Bima&backgroundColor=e2b719',
             bio: 'Day one homie 🔥 Mabar tiap malam, ngopi tiap sore.',
+            personaNote: 'Suka nge-roast tipis tapi tetep ngebelain, pakai slang tongkrongan.',
             verified: 'none',
             relation: 'sahabat'
           },
@@ -273,6 +277,7 @@
             handle: 'argawjy',
             avatar: 'https://api.dicebear.com/9.x/avataaars/svg?seed=Arga&backgroundColor=f4212e',
             bio: 'Selalu satu langkah di depan. Jangan baper ya 😏',
+            personaNote: 'Selalu membandingkan angka, waktu, atau pencapaian dengan dirinya sendiri.',
             verified: 'blue',
             relation: 'rival'
           },
@@ -282,6 +287,7 @@
             handle: 'indonews_id',
             avatar: 'https://api.dicebear.com/9.x/identicon/svg?seed=IndoNews&backgroundColor=00ba7c',
             bio: 'Berita terkini, cepat, dan terpercaya dari Indonesia & dunia.',
+            personaNote: 'Gaya redaksi singkat, menyebut entitas/angka/tagar jika ada, netral.',
             verified: 'gold',
             relation: 'berita'
           },
@@ -291,6 +297,7 @@
             handle: 'sitirahma_',
             avatar: 'https://api.dicebear.com/9.x/avataaars/svg?seed=Siti&backgroundColor=1d9bf0',
             bio: 'Mahasiswa & pecinta kucing 🐱',
+            personaNote: 'Santai, nanya detail praktis seperti harga/lokasi/waktu.',
             verified: 'none',
             relation: 'teman'
           },
@@ -300,6 +307,7 @@
             handle: 'netizengabut',
             avatar: 'https://api.dicebear.com/9.x/avataaars/svg?seed=Netizen&backgroundColor=71767b',
             bio: 'Cuma lewat di timeline kamu.',
+            personaNote: 'Skeptis, suka kasih hot-take atau nanya balik secara acak.',
             verified: 'none',
             relation: 'npc'
           }
@@ -469,7 +477,7 @@
 
       const badge = document.getElementById('ai-mode-badge');
       if (badge) {
-        badge.textContent = state.geminiApiKey ? 'Gemini AI' : 'AI Lokal';
+        badge.textContent = state.geminiApiKey ? `Gemini (${state.geminiModel || '2.5-flash'})` : 'Context AI Lokal';
       }
     }
 
@@ -733,63 +741,327 @@ Balas postingan berikut secara natural dalam Bahasa Indonesia (singkat, 1-2 kali
     }
 
     /*****************************************************************
-     * NAVIGATION & POST INTERACTIONS
+     * CONTEXTUAL AI COMMENT ENGINE (ENTITY + THREAD + PERSONA + GEMINI)
      *****************************************************************/
-    function navigate(route, extra = null) {
-      state.activeRoute = route;
-      if (route === 'postDetail' && extra) state.selectedPostId = extra;
-      if (route === 'notifications') state.notifications.forEach(n => n.read = true);
-      if (route === 'messages' && extra) {
-        state.selectedThreadId = extra;
-        const th = state.messages.find(m => m.id === extra);
-        if (th) th.unread = 0;
+    const INDONESIAN_STOPWORDS = new Set([
+      'yang', 'dan', 'di', 'ke', 'dari', 'ini', 'itu', 'aku', 'kamu', 'dia', 'kita', 'kami',
+      'gue', 'gw', 'lu', 'lo', 'nya', 'aja', 'sih', 'kok', 'deh', 'dong', 'nih', 'tuh',
+      'ya', 'yuk', 'lagi', 'udah', 'sudah', 'belum', 'mau', 'akan', 'bisa', 'jadi', 'buat',
+      'untuk', 'sama', 'dengan', 'ada', 'tidak', 'gak', 'ga', 'nggak', 'banget', ' banget',
+      'sangat', 'lebih', 'paling', 'kalau', 'kalo', 'biar', 'agar', 'tapi', 'namun', 'juga',
+      'deh', 'loh', 'kan', 'saja', 'atau', 'oleh', 'pada', 'dalam', 'atas', 'bawah'
+    ]);
+
+    function inferImageHint(imageUrl) {
+      if (!imageUrl) return '';
+      const lower = imageUrl.toLowerCase();
+      if (lower.includes('photo-1509042239860') || lower.includes('kopi')) return 'foto secangkir kopi';
+      if (lower.includes('photo-1555066931') || lower.includes('coding')) return 'foto layar kode/programming';
+      if (lower.includes('photo-1507525428034') || lower.includes('pantai')) return 'foto pantai & laut';
+      if (lower.includes('photo-1519501025264') || lower.includes('kota')) return 'foto pemandangan kota malam';
+      return 'foto lampiran';
+    }
+
+    function extractPostContext(post, targetReply = null) {
+      const text = String((targetReply ? targetReply.content : post.content) || '').trim();
+      const fullPostText = String(post.content || '').trim();
+
+      const hashtags = [...new Set((fullPostText.match(/#[a-zA-Z0-9_]+/g) || []))];
+      const mentions = [...new Set((fullPostText.match(/@[a-zA-Z0-9_]+/g) || []))];
+      const quoted = [...new Set((fullPostText.match(/["“]([^"”]{2,60})["”]/g) || []).map(s => s.replace(/["“”]/g, '')))];
+      const numbers = [...new Set((fullPostText.match(/(?:rp\s*)?\d[\d.,]*(?:\s*(?:rb|ribu|jt|juta|k|m|%|jam|menit|detik|hari))?/gi) || []))];
+
+      const cleanTokens = text
+        .toLowerCase()
+        .replace(/https?:\/\/\S+/g, ' ')
+        .replace(/[#@][a-z0-9_]+/g, ' ')
+        .replace(/[^a-z0-9\s-]/g, ' ')
+        .split(/\s+/)
+        .filter(w => w.length >= 3 && !INDONESIAN_STOPWORDS.has(w));
+
+      const freq = {};
+      for (const tok of cleanTokens) freq[tok] = (freq[tok] || 0) + 1;
+      const keywords = Object.entries(freq)
+        .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)
+        .slice(0, 5)
+        .map(([w]) => w);
+
+      const pollOptions = post.poll?.options?.map(o => o.text) || [];
+      const imageHint = inferImageHint(post.image);
+      const combinedLower = `${fullPostText} ${text} ${pollOptions.join(' ')} ${imageHint}`.toLowerCase();
+
+      const clusters = [
+        { id: 'makanan', re: /(makan|lapar|kopi|nasi|bakso|mie|eskrim|jajan|minum|cafe|pedas|manis|warung|resto|harga|rp\s*\d)/ },
+        { id: 'coding', re: /(coding|kode|bug|error|deploy|vercel|github|html|css|js|react|api|server|ai|prompt|repo|commit)/ },
+        { id: 'sekolah', re: /(tugas|kuliah|sekolah|ujian|skripsi|kampus|dosen|guru|pr|deadline|nilai|kelas)/ },
+        { id: 'game', re: /(game|mabar|ml|mobile legends|valo|valorant|roblox|rank|push|win|lose|afk|skin|gacha)/ },
+        { id: 'galau', re: /(galau|sedih|capek|lelah|pusing|stress|nangis|kangen|sepi|rindu|overthink|ghosting)/ },
+        { id: 'cuaca', re: /(hujan|panas|mendung|cuaca|gerah|angin|banjir|dingin|macet|cerah)/ },
+        { id: 'promo', re: /(diskon|promo|gratis|voucher|cashback|murah|mahal|gajian|saldo|boncos)/ },
+        { id: 'hiburan', re: /(film|movie|anime|drakor|lagu|musik|konser|album|series|spoiler)/ },
+        { id: 'olahraga', re: /(bola|timnas|gol|skor|liga|gym|lari|match|wasit|kalah|menang)/ },
+        { id: 'flex', re: /(beli|baru|upgrade|spesifikasi|setelah sekian|akhirnya|tembus|followers|views)/ }
+      ];
+
+      const detectedClusters = clusters.filter(c => c.re.test(combinedLower)).map(c => c.id);
+      const topic = detectedClusters[0] || 'umum';
+      const author = getUser(post.authorId);
+
+      const threadHistory = (post.replies || []).slice(-5).map(r => {
+        const ru = getUser(r.authorId);
+        return `${ru.name} (${RELATIONSHIP_META[ru.relation]?.label || 'User'}): ${r.content}`;
+      });
+
+      return {
+        text,
+        fullPostText,
+        authorName: author.name,
+        authorRelation: RELATIONSHIP_META[author.relation]?.label || 'Pengguna',
+        hashtags,
+        mentions,
+        quoted,
+        numbers,
+        keywords,
+        pollOptions,
+        imageHint,
+        topic,
+        detectedClusters,
+        threadHistory,
+        targetReplyAuthor: targetReply ? getUser(targetReply.authorId).name : null
+      };
+    }
+
+    function buildEchoFragment(ctx) {
+      if (ctx.quoted.length) return `"${ctx.quoted[0]}"`;
+      if (ctx.hashtags.length) return ctx.hashtags[0];
+      if (ctx.numbers.length) return ctx.numbers[0];
+      if (ctx.keywords.length) return ctx.keywords[0];
+      if (ctx.imageHint) return ctx.imageHint;
+      return 'post ini';
+    }
+
+    function generateLocalReply(userObj, post, existingTexts = [], targetReply = null) {
+      const ctx = extractPostContext(post, targetReply);
+      const rel = userObj.relation || 'npc';
+      const anchor = buildEchoFragment(ctx);
+      const secondAnchor = ctx.keywords[1] || ctx.hashtags[1] || ctx.numbers[1] || '';
+      const pollTop = ctx.pollOptions[0] || '';
+      const pollAlt = ctx.pollOptions[1] || '';
+
+      const candidates = [];
+
+      // Thread-aware reaction if replying directly to a previous reply
+      if (targetReply) {
+        const prevAuthor = getUser(targetReply.authorId);
+        if (rel === 'rival') {
+          candidates.push(`@${prevAuthor.handle} gaya banget bahas ${anchor}, padahal masih kalah telak sama punyaku 😏`);
+          candidates.push(`Lucu ya ${prevAuthor.name} nyebut ${anchor}, buktinya mana?`);
+        } else if (rel === 'pacar') {
+          candidates.push(`@${prevAuthor.handle} ih jangan ganggu dulu, soal ${anchor} aku lebih ngerti sayang ❤️`);
+          candidates.push(`Setuju sama ${prevAuthor.name} sih, tapi tetap paling bener yang ini 🥰`);
+        } else if (rel === 'sahabat') {
+          candidates.push(`@${prevAuthor.handle} sok tau lu soal ${anchor} 😂 tapi agak bener juga sih.`);
+          candidates.push(`Wkwk ${prevAuthor.name} langsung muncul pas bahas ${anchor}.`);
+        } else if (rel === 'berita') {
+          candidates.push(`Tanggapan dari ${prevAuthor.name} terkait ${anchor} ikut memicu perdebatan di kolom balasan.`);
+        } else {
+          candidates.push(`@${prevAuthor.handle} menarik juga poin soal ${anchor}, cuma konteksnya agak beda.`);
+        }
       }
-      saveState();
-      renderAll();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
 
-    function handleSearch(val) {
-      state.searchQuery = val;
-      const btn = document.getElementById('clear-search-btn');
-      if (btn) btn.classList.toggle('hidden', !val.trim());
-      if (val.trim() && state.activeRoute !== 'explore') state.activeRoute = 'explore';
-      renderMain();
-      renderNav();
-    }
-
-    function clearSearch() {
-      state.searchQuery = '';
-      const i = document.getElementById('global-search-input');
-      if (i) i.value = '';
-      const b = document.getElementById('clear-search-btn');
-      if (b) b.classList.add('hidden');
-      renderMain();
-    }
-
-    function searchFromTag(tag) {
-      state.searchQuery = tag.replace(/^#/, '');
-      const i = document.getElementById('global-search-input');
-      if (i) i.value = state.searchQuery;
-      const b = document.getElementById('clear-search-btn');
-      if (b) b.classList.remove('hidden');
-      state.activeRoute = 'explore';
-      renderAll();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-
-    function toggleFollow(userId) {
-      const idx = state.currentUser.followingIds.indexOf(userId);
-      const u = getUser(userId);
-      if (idx === -1) {
-        state.currentUser.followingIds.push(userId);
-        state.currentUser.followingCount += 1;
-        showToast(`Sekarang mengikuti @${u.handle}`);
-      } else {
-        state.currentUser.followingIds.splice(idx, 1);
-        state.currentUser.followingCount = Math.max(0, state.currentUser.followingCount - 1);
-        showToast(`Berhenti mengikuti @${u.handle}`);
+      // Poll-aware candidate
+      if (ctx.pollOptions.length >= 2) {
+        if (rel === 'rival') candidates.push(`Polling ${pollTop} vs ${pollAlt}? Jelas aku pilih yang bikin kalian kepanasan 😏`);
+        else if (rel === 'pacar') candidates.push(`Aku vote ${pollTop} karena ada vibes kamu di situ ❤️`);
+        else candidates.push(`Auto vote ${pollAlt || pollTop} sih buat urusan ${anchor}.`);
       }
+
+      // Topic + entity-grounded candidates per relation
+      const byRel = {
+        pacar: [
+          `Soal ${anchor} tuh bikin aku kepikiran kamu terus ❤️ udah kelar belum?`,
+          `Ih kamu bahas ${anchor}${secondAnchor ? ' & ' + secondAnchor : ''} gak ngajak-ngajak ya 🥺`,
+          `Apapun soal ${anchor}, aku selalu dukung kamu sayang 🥰`,
+          `Kalau ${ctx.imageHint || 'itu'} beneran nyata, kita ke sana bareng ya?`
+        ],
+        sahabat: [
+          `Anjir ${anchor} lagi? ${ctx.numbers[0] ? 'Nominal ' + ctx.numbers[0] + ' itu seriusan?' : 'Lu gak capek apa bahas itu terus 😂'}`,
+          `Woy ${anchor}${secondAnchor ? ' + ' + secondAnchor : ''} auto masuk grup tongkrongan nih 🔥`,
+          `Jujur ${anchor} valid sih, cuma eksekusi lu kadang bikin ngakak 💀`,
+          `Kalau urusan ${anchor}, gw pasang badan buat lu bro.`
+        ],
+        rival: [
+          `Cuma ${anchor}? Kirain bakal ada gebrakan baru 😏`,
+          `${ctx.numbers[0] ? ctx.numbers[0] + ' doang? ' : ''}Punyaku soal ${anchor} udah jauh di atas itu.`,
+          `Bagus sih bahas ${anchor}, tapi konsistensimu masih perlu diuji 😎`,
+          `Catat ya: ${anchor} ini belum selesai, tunggu update-ku.`
+        ],
+        berita: [
+          `LAPORAN: Topik ${anchor} (${ctx.topic}) menjadi sorotan setelah unggahan ${ctx.authorName} ramai dibagikan.`,
+          `UPDATE: Detail ${ctx.numbers.join(', ') || anchor} terkait ${ctx.topic} masih menjadi perhatian warganet.`,
+          `RINGKASAN: Diskusi seputar ${anchor}${ctx.hashtags[0] ? ' ' + ctx.hashtags[0] : ''} terus berkembang di linimasa.`
+        ],
+        teman: [
+          `Wah bahas ${anchor} ya? ${ctx.imageHint ? 'Kelihatan jelas di ' + ctx.imageHint + '.' : 'Menarik juga sih.'}`,
+          `Info lanjut soal ${anchor}${secondAnchor ? ' / ' + secondAnchor : ''} dong, biar gak ketinggalan.`,
+          `Sama nih, lagi mikirin ${anchor} juga belakangan ini.`
+        ],
+        npc: [
+          `Wait, ${anchor} beneran se-ngaruh itu buat ${ctx.topic}? 🤔`,
+          `Jarang-jarang liat orang bahas ${anchor} sejujur ini di timeline.`,
+          `Ratio tipis sih kalau ${anchor} dibanding realita di lapangan 👀`,
+          `Oke, ${anchor} masuk watchlist gue hari ini.`
+        ]
+      };
+
+      const topicBoost = {
+        coding: {
+          sahabat: [`${anchor} error lagi? Coba cek typo sebelum nyalahin framework 😂`],
+          rival: [`Bug ${anchor} kayak gitu mah 5 menit kelar di repo gue 😏`],
+          teman: [`Udah coba clear cache atau cek log buat ${anchor}?`]
+        },
+        makanan: {
+          pacar: [`${anchor} keliatan enak banget, sisain satu suap buat aku ya ❤️`],
+          sahabat: [`${anchor} jam segini auto bikin perut keroncongan, spill tempatnya!`]
+        },
+        galau: {
+          pacar: [`Sini cerita ke aku soal ${anchor}, jangan dipendem sendiri sayang 🥺❤️`],
+          sahabat: [`Udah tarik napas dulu, ${anchor} gak sebanding sama kesehatan mental lu.`]
+        }
+      };
+
+      candidates.push(...(topicBoost[ctx.topic]?.[rel] || []));
+      candidates.push(...(byRel[rel] || byRel.npc));
+
+      // Filter out already-used replies to avoid repetition
+      const usedSet = new Set(existingTexts.map(t => t.toLowerCase().trim()));
+      const fresh = candidates.filter(t => !usedSet.has(t.toLowerCase().trim()));
+      const chosen = pick(fresh.length ? fresh : candidates);
+
+      const reason = `Topik: ${ctx.topic} | Entitas: [${[...ctx.hashtags, ...ctx.quoted, ...ctx.numbers, ...ctx.keywords].slice(0, 4).join(', ') || 'umum'}]${ctx.imageHint ? ' | Media: ' + ctx.imageHint : ''}${targetReply ? ' | Thread: balas @' + getUser(targetReply.authorId).handle : ''} | Relasi: ${rel}`;
+
+      return { text: chosen, engine: 'local-context', reason };
+    }
+
+    async function generateAIReplyText(userObj, post, existingTexts = [], targetReply = null) {
+      const ctx = extractPostContext(post, targetReply);
+      const relLabel = RELATIONSHIP_META[userObj.relation]?.label || 'Netizen';
+
+      if (state.geminiApiKey && state.geminiApiKey.trim().length > 15) {
+        const modelsToTry = [state.geminiModel || 'gemini-2.5-flash', 'gemini-2.0-flash'];
+        const systemPrompt = [
+          `Kamu adalah ${userObj.name} (@${userObj.handle}) di X/Twitter Indonesia.`,
+          `Hubungan dengan pembuat post: ${relLabel}.`,
+          `Bio: ${userObj.bio || '-'}.`,
+          userObj.personaNote ? `Catatan karakter wajib: ${userObj.personaNote}.` : '',
+          `ATURAN KONTEKS KETAT: Balas HARUS merujuk langsung pada isi post, angka/harga/waktu, tagar, polling, media, atau balasan sebelumnya. DILARANG pakai template klise/tidak nyambung. Maksimal 1-2 kalimat bahasa Indonesia natural.`
+        ].filter(Boolean).join('\n');
+
+        const userPrompt = [
+          `Post asli dari ${ctx.authorName} (${ctx.authorRelation}): "${ctx.fullPostText}"`,
+          ctx.imageHint ? `Lampiran gambar: ${ctx.imageHint}` : '',
+          ctx.pollOptions.length ? `Opsi polling: ${ctx.pollOptions.join(' | ')}` : '',
+          ctx.threadHistory.length ? `Riwayat thread:\n${ctx.threadHistory.join('\n')}` : '',
+          targetReply ? `Fokus membalas komentar ${ctx.targetReplyAuthor}: "${targetReply.content}"` : '',
+          existingTexts.length ? `Komentar yang sudah ada (jangan diulang): ${existingTexts.join(' || ')}` : ''
+        ].filter(Boolean).join('\n\n');
+
+        for (const model of modelsToTry) {
+          try {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(state.geminiApiKey.trim())}`;
+            const res = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                contents: [{ parts: [{ text: userPrompt }] }],
+                generationConfig: { temperature: 0.85, maxOutputTokens: 160 }
+              })
+            });
+            const data = await res.json();
+            const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (txt && txt.trim()) {
+              return {
+                text: txt.trim().replace(/^["']|["']$/g, ''),
+                engine: `gemini:${model}`,
+                reason: `Gemini ${model} | Topik: ${ctx.topic} | Relasi: ${relLabel}`
+              };
+            }
+          } catch (err) {
+            console.warn(`Gemini model ${model} gagal:`, err);
+          }
+        }
+      }
+
+      return generateLocalReply(userObj, post, existingTexts, targetReply);
+    }
+
+    async function triggerAIComments(postId, count = 2, showFeedback = false, targetReplyId = null) {
+      const post = state.posts.find(p => p.id === postId);
+      if (!post) return;
+      const pool = Object.values(state.users);
+      if (!pool.length) return;
+
+      const targetReply = targetReplyId ? (post.replies || []).find(r => r.id === targetReplyId) : null;
+      const shuffled = [...pool].sort(() => Math.random() - 0.5).slice(0, Math.min(count, pool.length));
+      if (showFeedback) showToast('AI sedang membaca konteks & thread...');
+
+      shuffled.forEach((actor, idx) => {
+        setTimeout(async () => {
+          const p = state.posts.find(x => x.id === postId);
+          if (!p) return;
+          const existingTexts = (p.replies || []).map(r => r.content);
+          const aiRes = await generateAIReplyText(actor, p, existingTexts, idx === 0 ? targetReply : null);
+
+          p.replies.push({
+            id: 'r-ai-' + Date.now() + '-' + idx,
+            authorId: actor.id,
+            content: aiRes.text,
+            isAI: true,
+            aiEngine: aiRes.engine,
+            aiReason: aiRes.reason,
+            replyToId: idx === 0 && targetReply ? targetReply.id : null,
+            createdAt: Date.now()
+          });
+
+          if (!p.likes.includes(actor.id) && actor.relation !== 'rival') {
+            p.likes.push(actor.id);
+          }
+
+          state.notifications.unshift({
+            id: 'n-ai-' + Date.now() + '-' + idx,
+            type: 'reply',
+            actorId: actor.id,
+            text: `membalas: "${aiRes.text.slice(0, 80)}${aiRes.text.length > 80 ? '...' : ''}"`,
+            postId: p.id,
+            time: 'baru saja',
+            read: false,
+            verified: actor.verified !== 'none',
+            mention: true
+          });
+
+          saveState();
+          renderAll();
+        }, 700 + idx * 950);
+      });
+    }
+
+    async function regenerateAIReply(postId, replyId) {
+      const post = state.posts.find(p => p.id === postId);
+      if (!post) return;
+      const reply = (post.replies || []).find(r => r.id === replyId);
+      if (!reply) return;
+      const actor = getUser(reply.authorId);
+      const otherTexts = post.replies.filter(r => r.id !== replyId).map(r => r.content);
+      const targetReply = reply.replyToId ? post.replies.find(r => r.id === reply.replyToId) : null;
+
+      showToast(`Regenerate balasan ${actor.name}...`);
+      const aiRes = await generateAIReplyText(actor, post, otherTexts, targetReply);
+      reply.content = aiRes.text;
+      reply.isAI = true;
+      reply.aiEngine = aiRes.engine;
+      reply.aiReason = aiRes.reason;
+      reply.createdAt = Date.now();
       saveState();
       renderAll();
     }
@@ -907,11 +1179,20 @@ Balas postingan berikut secara natural dalam Bahasa Indonesia (singkat, 1-2 kali
       const replyActor = p.authorId !== 'me' ? getUser(p.authorId) : pick(Object.values(state.users));
       if (replyActor && replyActor.id !== 'me') {
         setTimeout(async () => {
-          const text = await generateAIReplyText(replyActor, content);
-          p.replies.push({ id: 'r-back-' + Date.now(), authorId: replyActor.id, content: text, createdAt: Date.now() });
+          const existingTexts = p.replies.map(r => r.content);
+          const aiRes = await generateAIReplyText(replyActor, p, existingTexts, null);
+          p.replies.push({
+            id: 'r-back-' + Date.now(),
+            authorId: replyActor.id,
+            content: aiRes.text,
+            isAI: true,
+            aiEngine: aiRes.engine,
+            aiReason: aiRes.reason,
+            createdAt: Date.now()
+          });
           saveState();
           renderAll();
-        }, 1200);
+        }, 1000);
       }
     }
 
@@ -932,8 +1213,9 @@ Balas postingan berikut secara natural dalam Bahasa Indonesia (singkat, 1-2 kali
 
       const partner = getUser(userId);
       setTimeout(async () => {
-        const reply = await generateAIReplyText(partner, text);
-        th.items.push({ id: 'm-ai-' + Date.now(), fromMe: false, text: reply, time: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) });
+        const syntheticPost = { authorId: 'me', content: text, replies: [], poll: null, image: '' };
+        const aiRes = await generateAIReplyText(partner, syntheticPost, (th.items || []).map(x => x.text), null);
+        th.items.push({ id: 'm-ai-' + Date.now(), fromMe: false, text: aiRes.text, time: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) });
         saveState();
         if (state.activeRoute === 'messages' && state.selectedThreadId === threadId) {
           renderMain();
@@ -1485,10 +1767,14 @@ Balas postingan berikut secara natural dalam Bahasa Indonesia (singkat, 1-2 kali
           const p = state.posts.find(x => x.id === state.selectedPostId);
           if (!p) { navigate('home'); return; }
           const a = getUser(p.authorId);
+          const ctxPreview = extractPostContext(p);
           c.innerHTML = `
             <div class="sticky top-0 z-20 sticky-header px-4 py-3 flex items-center justify-between border-b x-border">
               <div class="flex items-center gap-4"><button onclick="navigate('home')" class="p-2 -ml-2 rounded-full x-hover">←</button><span class="font-bold text-[20px]">Post</span></div>
-              <button onclick="triggerAIComments('${p.id}', 2, true)" class="text-[12px] font-bold px-3 py-1.5 rounded-full bg-[#1d9bf0]/15 text-[#1d9bf0] hover:bg-[#1d9bf0]/25">✨ Undang AI Komentar</button>
+              <div class="flex items-center gap-1.5">
+                <button onclick="triggerAIComments('${p.id}', 1, true)" class="text-[12px] font-bold px-3 py-1.5 rounded-full bg-[#1d9bf0]/15 text-[#1d9bf0] hover:bg-[#1d9bf0]/25">✨ AI</button>
+                <button onclick="triggerAIComments('${p.id}', 3, true)" class="text-[12px] font-bold px-3 py-1.5 rounded-full border x-border hover:bg-[#1d9bf0]/10">AI balas thread</button>
+              </div>
             </div>
             <div class="px-4 py-4 border-b x-border">
               <div class="flex items-center gap-3">
@@ -1501,6 +1787,7 @@ Balas postingan berikut secara natural dalam Bahasa Indonesia (singkat, 1-2 kali
               <div class="mt-3 text-[18px] leading-relaxed">${formatPostText(p.content)}</div>
               ${p.image ? `<div class="mt-3 rounded-2xl overflow-hidden border x-border"><img src="${p.image}" class="w-full max-h-[460px] object-cover"/></div>` : ''}
               ${renderPoll(p)}
+              ${state.showAIDebug ? `<div class="mt-3 px-3 py-2 rounded-xl x-bg-secondary border x-border text-[11px] x-text-secondary">Konteks terdeteksi: <strong class="x-text-primary">${escapeHTML(ctxPreview.topic)}</strong> · Entitas: <span class="x-text-primary">${escapeHTML([...ctxPreview.hashtags, ...ctxPreview.quoted, ...ctxPreview.numbers, ...ctxPreview.keywords].slice(0, 5).join(', ') || '-')}</span></div>` : ''}
               <div class="mt-3 pt-3 border-t x-border text-[13px] x-text-secondary">${formatCount(p.views)} Tayangan · ${p.likes.length} Suka · ${p.reposts.length} Repost</div>
             </div>
             <form onsubmit="event.preventDefault(); submitReply('${p.id}','detail-reply-inp')" class="px-4 py-3 border-b x-border flex gap-3 items-center">
@@ -1510,15 +1797,29 @@ Balas postingan berikut secara natural dalam Bahasa Indonesia (singkat, 1-2 kali
             </form>
             ${p.replies.map(r => {
               const ru = getUser(r.authorId);
+              const parentReply = r.replyToId ? p.replies.find(x => x.id === r.replyToId) : null;
               return `
                 <div class="px-4 py-3 border-b x-border flex gap-3">
                   <img src="${ru.avatar}" class="w-9 h-9 rounded-full object-cover shrink-0" />
-                  <div>
-                    <div class="flex items-center flex-wrap gap-1 text-[14px]">
-                      <strong>${escapeHTML(ru.name)}</strong> ${verifiedBadge(ru.verified)} ${r.authorId !== 'me' ? relationBadge(ru.relation) : ''}
-                      <span class="x-text-secondary text-[12px]">@${escapeHTML(ru.handle)} · ${formatTime(r.createdAt)}</span>
+                  <div class="flex-1 min-w-0">
+                    <div class="flex items-center justify-between gap-2">
+                      <div class="flex items-center flex-wrap gap-1 text-[14px]">
+                        <strong>${escapeHTML(ru.name)}</strong> ${verifiedBadge(ru.verified)} ${r.authorId !== 'me' ? relationBadge(ru.relation) : ''}
+                        <span class="x-text-secondary text-[12px]">@${escapeHTML(ru.handle)} · ${formatTime(r.createdAt)}</span>
+                      </div>
+                      <div class="flex items-center gap-1 shrink-0">
+                        <button onclick="triggerAIComments('${p.id}', 1, true, '${r.id}')" class="text-[11px] px-2 py-0.5 rounded-full border x-border hover:bg-[#1d9bf0]/10 text-[#1d9bf0]">Balas AI</button>
+                        ${r.isAI ? `<button onclick="regenerateAIReply('${p.id}','${r.id}')" class="text-[11px] px-2 py-0.5 rounded-full border x-border x-hover">↻ Regen</button>` : ''}
+                      </div>
                     </div>
+                    ${parentReply ? `<div class="text-[11px] x-text-secondary mt-0.5">Membalas @${escapeHTML(getUser(parentReply.authorId).handle)}</div>` : ''}
                     <p class="mt-1 text-[15px]">${formatPostText(r.content)}</p>
+                    ${state.showAIDebug && r.aiReason ? `
+                      <details class="mt-1.5 text-[11px] x-text-secondary">
+                        <summary class="cursor-pointer hover:underline">Lihat Alasan Konteks AI (${escapeHTML(r.aiEngine || 'AI')})</summary>
+                        <div class="mt-1 px-2.5 py-1.5 rounded-lg x-bg-secondary border x-border">${escapeHTML(r.aiReason)}</div>
+                      </details>
+                    ` : ''}
                   </div>
                 </div>
               `;
@@ -1627,6 +1928,7 @@ Balas postingan berikut secara natural dalam Bahasa Indonesia (singkat, 1-2 kali
               </select>
             </label>
             <label class="block"><span class="text-[12px] x-text-secondary">Bio Singkat</span><input id="npc-bio" type="text" value="${escapeHTML(existing?.bio || '')}" placeholder="Deskripsi singkat akun..." class="w-full mt-1 x-bg-secondary border x-border rounded-lg px-3 py-2 text-[14px]" /></label>
+            <label class="block"><span class="text-[12px] x-text-secondary">Catatan Persona / Gaya Komentar AI</span><input id="npc-persona" type="text" value="${escapeHTML(existing?.personaNote || '')}" placeholder="cth: suka nanya harga, nge-roast tipis, cemburu lucu..." class="w-full mt-1 x-bg-secondary border x-border rounded-lg px-3 py-2 text-[14px]" /></label>
             <label class="block"><span class="text-[12px] x-text-secondary">Centang</span>
               <select id="npc-ver" class="w-full mt-1 x-bg-secondary border x-border rounded-lg px-3 py-2 text-[14px]">
                 <option value="none" ${existing?.verified === 'none' ? 'selected' : ''}>Tidak ada</option>
@@ -1651,6 +1953,7 @@ Balas postingan berikut secara natural dalam Bahasa Indonesia (singkat, 1-2 kali
         handle,
         relation: document.getElementById('npc-rel').value,
         bio: document.getElementById('npc-bio').value.trim(),
+        personaNote: document.getElementById('npc-persona').value.trim(),
         verified: document.getElementById('npc-ver').value,
         avatar
       };
@@ -1686,11 +1989,25 @@ Balas postingan berikut secara natural dalam Bahasa Indonesia (singkat, 1-2 kali
           </div>
 
           <div class="text-[13px] x-text-secondary font-semibold mb-1">Gemini API Key (Opsional)</div>
-          <p class="text-[12px] x-text-secondary mb-2">Kosongkan untuk pakai AI lokal bawaan. Isi jika ingin komentar LLM asli saat deploy di Vercel.</p>
-          <div class="flex gap-2 mb-5">
-            <input id="gemini-key-inp" type="password" value="${escapeHTML(state.geminiApiKey || '')}" placeholder="AIza..." class="flex-1 x-bg-secondary border x-border rounded-lg px-3 py-2 text-[13px]" />
-            <button onclick="state.geminiApiKey=document.getElementById('gemini-key-inp').value.trim(); saveState(); applyTheme(); showToast('Pengaturan API disimpan!');" class="bg-[#1d9bf0] text-white font-bold text-[13px] px-4 rounded-lg">Simpan</button>
+          <p class="text-[12px] x-text-secondary mb-2">Kosongkan untuk pakai Context AI Lokal. Isi jika ingin komentar LLM asli saat deploy di Vercel.</p>
+          <div class="grid grid-cols-3 gap-2 mb-2">
+            <select id="gemini-model-sel" class="x-bg-secondary border x-border rounded-lg px-2.5 py-2 text-[12px]">
+              <option value="gemini-2.5-flash" ${(state.geminiModel || 'gemini-2.5-flash') === 'gemini-2.5-flash' ? 'selected' : ''}>gemini-2.5-flash</option>
+              <option value="gemini-2.0-flash" ${state.geminiModel === 'gemini-2.0-flash' ? 'selected' : ''}>gemini-2.0-flash</option>
+            </select>
+            <input id="gemini-key-inp" type="password" value="${escapeHTML(state.geminiApiKey || '')}" placeholder="AIza..." class="col-span-2 x-bg-secondary border x-border rounded-lg px-3 py-2 text-[13px]" />
           </div>
+          <div class="flex items-center justify-between gap-2 mb-4">
+            <label class="flex items-center gap-2 text-[12px] x-text-secondary cursor-pointer">
+              <input id="ai-debug-chk" type="checkbox" ${state.showAIDebug ? 'checked' : ''} />
+              Tampilkan alasan konteks AI
+            </label>
+            <div class="flex gap-1.5">
+              <button onclick="previewAITest()" class="border x-border px-3 py-1.5 rounded-lg text-[12px] font-bold x-hover">Test AI</button>
+              <button onclick="state.geminiModel=document.getElementById('gemini-model-sel').value; state.geminiApiKey=document.getElementById('gemini-key-inp').value.trim(); state.showAIDebug=document.getElementById('ai-debug-chk').checked; saveState(); applyTheme(); showToast('Pengaturan AI disimpan!');" class="bg-[#1d9bf0] text-white font-bold text-[12px] px-3.5 py-1.5 rounded-lg">Simpan</button>
+            </div>
+          </div>
+          <div id="ai-preview-box" class="hidden mb-4 p-3 rounded-xl x-bg-secondary border x-border text-[12px]"></div>
 
           <div class="text-[13px] x-text-secondary font-semibold mb-2">Backup Data</div>
           <div class="grid grid-cols-2 gap-2 mb-4">
@@ -1711,10 +2028,21 @@ Balas postingan berikut secara natural dalam Bahasa Indonesia (singkat, 1-2 kali
       root.innerHTML = '';
     }
 
-    function renderAll() {
-      renderNav();
-      renderMain();
-      renderRightSidebar();
+    async function previewAITest() {
+      const box = document.getElementById('ai-preview-box');
+      if (!box) return;
+      box.classList.remove('hidden');
+      box.textContent = 'Menguji balasan kontekstual...';
+      const samplePost = {
+        authorId: 'me',
+        content: 'Baru beli "Kopi Gula Aren" Rp 18rb di dekat kampus, hujan-hujan gini enak banget #Kopi',
+        image: '',
+        poll: null,
+        replies: []
+      };
+      const actor = state.users.u1 || Object.values(state.users)[0];
+      const res = await generateAIReplyText(actor, samplePost, [], null);
+      box.innerHTML = `<div class="font-bold mb-1">${escapeHTML(actor.name)} (${escapeHTML(res.engine)})</div><div>"${escapeHTML(res.text)}"</div><div class="x-text-secondary mt-1">${escapeHTML(res.reason)}</div>`;
     }
 
     document.getElementById('modal-root').addEventListener('click', e => {
